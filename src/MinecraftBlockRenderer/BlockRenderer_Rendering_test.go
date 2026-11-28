@@ -168,7 +168,9 @@ func TestDefaultInventoryOrientationShowsFrontOnRight(t *testing.T) {
 	}
 }
 
-func TestGui3DItemOrientationShowsSouthEastCorner(t *testing.T) {
+// A 3D item uses its model's gui rotation as is, like vanilla: [30,225,0] puts the front (north) face on the right,
+// which is where furnaces, dispensers and carved pumpkins show their face in the inventory.
+func TestGui3DItemOrientationShowsFrontOnRight(t *testing.T) {
 	assetsRoot := createMinimalAssets(t)
 	writeJSON(t, assetsRoot, "items/oriented_cube.json", `{"model":{"model":"minecraft:item/oriented_cube"}}`)
 
@@ -220,8 +222,8 @@ func TestGui3DItemOrientationShowsSouthEastCorner(t *testing.T) {
 	leftColor := sampleAverageColor(img, int(float64(img.Bounds().Dx())*0.05), int(float64(img.Bounds().Dx())*0.30), img.Bounds().Dy()/2-10, img.Bounds().Dy()/2+10)
 	topColor := sampleAverageColor(img, img.Bounds().Dx()/2-10, img.Bounds().Dx()/2+10, int(float64(img.Bounds().Dy())*0.05), int(float64(img.Bounds().Dy())*0.25))
 
-	assertClosestFaceColor(t, "right face", rightColor, data.East, faceColors)
-	assertClosestFaceColor(t, "left face", leftColor, data.South, faceColors)
+	assertClosestFaceColor(t, "right face", rightColor, data.North, faceColors)
+	assertClosestFaceColor(t, "left face", leftColor, data.East, faceColors)
 	assertClosestFaceColor(t, "top face", topColor, data.Up, faceColors)
 }
 

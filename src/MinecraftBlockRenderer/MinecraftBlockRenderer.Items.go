@@ -44,8 +44,6 @@ var BannerSuffixes = []string{
 	"_banner",
 }
 
-const inventory3DItemGuiYawCorrection = 90.0
-
 var LegacyDefaultTintLayerOverrides = map[string][]int{
 	"wolf_armor_dyed": {1},
 }
@@ -1193,12 +1191,16 @@ func cloneTransformWithYawOffset(source *data.TransformDefinition, yawOffset flo
 	}
 }
 
+// applyInventory3DItemGuiOrientation uses the model's gui rotation unchanged. Vanilla does no more, and an extra 90°
+// used to hide the front of furnaces, dispensers, carved pumpkins and observers.
 func (_minecraftBlockRenderer *MinecraftBlockRenderer) applyInventory3DItemGuiOrientation(model *data.BlockModelInstance, options BlockRenderOptions) BlockRenderOptions {
-	return _minecraftBlockRenderer.applyGuiYawCorrection(model, options, inventory3DItemGuiYawCorrection)
+	return _minecraftBlockRenderer.applyGuiYawCorrection(model, options, 0)
 }
 
+// applySpecialChestItemGuiOrientation turns the chest half a turn: its elements face the other way from the entity model
+// that template_chest's gui rotation was made for.
 func (_minecraftBlockRenderer *MinecraftBlockRenderer) applySpecialChestItemGuiOrientation(model *data.BlockModelInstance, options BlockRenderOptions) BlockRenderOptions {
-	return _minecraftBlockRenderer.applyGuiYawCorrection(model, options, -inventory3DItemGuiYawCorrection-90)
+	return _minecraftBlockRenderer.applyGuiYawCorrection(model, options, -180)
 }
 
 func (_minecraftBlockRenderer *MinecraftBlockRenderer) applyGuiYawCorrection(model *data.BlockModelInstance, options BlockRenderOptions, yawCorrection float64) BlockRenderOptions {

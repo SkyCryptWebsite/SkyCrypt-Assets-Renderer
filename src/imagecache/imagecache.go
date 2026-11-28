@@ -13,7 +13,7 @@ import (
 	"github.com/HugoSmits86/nativewebp"
 )
 
-const CacheFormatVersion = "10"
+const CacheFormatVersion = "11"
 
 func WriteWebPAtomic(targetPath string, img image.Image) error {
 	if img == nil {
