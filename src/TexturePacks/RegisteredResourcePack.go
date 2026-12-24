@@ -29,6 +29,8 @@ type RegisteredResourcePack struct {
 	IsCatharsisPack           bool
 	CatharsisOverlays         []string
 	OverlayNamespaceProviders []OverlayNamespaceProvider
+	// Files looks files up by name in Provider; every renderer that uses the pack shares it.
+	Files *assets.FileNameIndex
 }
 
 func (pack *RegisteredResourcePack) TryGetNamespacePath(namespace string) (string, bool) {

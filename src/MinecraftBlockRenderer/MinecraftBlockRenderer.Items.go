@@ -875,18 +875,18 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) loadSkyblockItemDefinitio
 			candidates = append(candidates, firmamentDirect)
 		}
 		if len(candidates) == 0 {
-			if files, err := pack.Provider.EnumerateFiles("assets/skyblock/items", fileName, true); err == nil {
+			if files, err := pack.Files.Find("assets/skyblock/items", fileName); err == nil {
 				candidates = append(candidates, files...)
 			}
-			if files, err := pack.Provider.EnumerateFiles("assets/firmskyblock/items", fileName, true); err == nil {
+			if files, err := pack.Files.Find("assets/firmskyblock/items", fileName); err == nil {
 				candidates = append(candidates, files...)
 			}
-			if files, err := pack.Provider.EnumerateFiles(hypixelItemsRoot, fileName, true); err == nil {
+			if files, err := pack.Files.Find(hypixelItemsRoot, fileName); err == nil {
 				candidates = append(candidates, files...)
 			}
 		}
 		if len(candidates) == 0 {
-			files, err := pack.Provider.EnumerateFiles("", fileName, true)
+			files, err := pack.Files.Find("", fileName)
 			if err != nil {
 				continue
 			}
@@ -902,7 +902,7 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) loadSkyblockItemDefinitio
 		if len(candidates) == 0 && modelDirect != "" {
 			if pack.Provider.FileExists(modelDirect) {
 				candidates = append(candidates, modelDirect)
-			} else if files, err := pack.Provider.EnumerateFiles("", path.Base(modelDirect), true); err == nil {
+			} else if files, err := pack.Files.Find("", path.Base(modelDirect)); err == nil {
 				for _, file := range files {
 					if strings.HasSuffix(strings.ToLower(strings.ReplaceAll(file, "\\", "/")), "/"+modelDirect) {
 						candidates = append(candidates, file)

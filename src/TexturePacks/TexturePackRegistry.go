@@ -361,6 +361,7 @@ func (texturePackRegistry *TexturePackRegistry) RegisterPackCore(directory strin
 		IsCatharsisPack:           len(catharsisOverlays) > 0,
 		CatharsisOverlays:         catharsisOverlays,
 		OverlayNamespaceProviders: overlayNsProvidersList,
+		Files:                     assets.NewFileNameIndex(provider),
 	}
 
 	if _, exists := texturePackRegistry.Packs[resourceMeta.Id]; exists {
