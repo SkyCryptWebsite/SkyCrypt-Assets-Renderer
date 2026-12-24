@@ -628,6 +628,14 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) ComputeResourceIdInternal
 			}
 		}
 
+		if headTexture := specialHeadTexture(specialModel); headTexture != "" && !_minecraftBlockRenderer.TextureIsMissing(headTexture) {
+			resolvedTextures = map[string]struct{}{headTexture: {}}
+			marker := specialModelResourceMarker(specialModel)
+			modelPath = &marker
+			primaryModelIdentifier = &marker
+			referenceModel = &marker
+		}
+
 		if options.ItemData != nil && options.ItemData.CustomData != nil {
 			if headTexture, exists := _minecraftBlockRenderer.GetHeadTextureOverride(options.ItemData.CustomData); exists {
 				resolvedTextures[headTexture] = struct{}{}
@@ -696,6 +704,12 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) ComputeResourceIdInternal
 	if strings.EqualFold(sourcePackId, VanillaPackId) && primaryModelIdentifier != nil {
 		if modelPackId, exists := _minecraftBlockRenderer.TryResolvePackFromAsset(*primaryModelIdentifier, "models", ".json"); exists {
 			sourcePackId = modelPackId
+		}
+	}
+	// A pack can give an item a vanilla model (an iron sword for HYPERION). The look is still that pack's choice.
+	if strings.EqualFold(sourcePackId, VanillaPackId) {
+		if definition := _minecraftBlockRenderer.skyblockItemDefinitionFor(options.ItemData); definition.PackId != "" {
+			sourcePackId = definition.PackId
 		}
 	}
 

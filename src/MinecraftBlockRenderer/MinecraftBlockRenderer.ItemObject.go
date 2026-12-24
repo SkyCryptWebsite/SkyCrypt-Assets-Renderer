@@ -262,7 +262,7 @@ func (renderer *MinecraftBlockRenderer) hasPackedSkyBlockResource(encodedID stri
 	if packRenderer == nil {
 		packRenderer = renderer
 	}
-	if entry := packRenderer.getSkyblockItemDefinition(strings.ToLower(encodedID)); entry.Loaded {
+	if entry := packRenderer.getSkyblockItemDefinition(strings.ToLower(encodedID), itemModelForSelectorContext(options.ItemData)); entry.Loaded {
 		return true
 	}
 	if packRenderer._modelResolver != nil {

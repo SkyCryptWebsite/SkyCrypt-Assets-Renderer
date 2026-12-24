@@ -38,6 +38,7 @@ type ItemSpecialModelInfo struct {
 	Type      string
 	BaseModel string
 	Texture   string
+	Kind      string
 }
 
 func ResolveAllItemModelSelector(selector ItemModelSelector, context ItemModelContext) []string {
@@ -1566,6 +1567,7 @@ func parseItemSpecialModelInfo(baseModel string, element any) *ItemSpecialModelI
 		Type:      normalizeNamespacedValue(typeValue),
 		BaseModel: strings.TrimSpace(baseModel),
 		Texture:   normalizeNamespacedValue(texture),
+		Kind:      getString(obj, "kind"),
 	}
 }
 

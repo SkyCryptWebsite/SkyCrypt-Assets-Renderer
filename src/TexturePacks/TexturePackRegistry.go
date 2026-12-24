@@ -249,6 +249,25 @@ func (texturePackRegistry *TexturePackRegistry) RegisterPackCore(directory strin
 			}
 		}
 
+		// Overlays of ordinary packs. The renderer has no game version to pick by, so all of them apply, in order.
+		if !isCatharsisPack {
+			for _, overlayDir := range ParseVanillaOverlays(mcmetaJsonForCatharsis) {
+				overlayProvider := assets.NewSubPathResourceProvider(provider, overlayDir)
+				if !overlayProvider.DirectoryExists("assets") {
+					continue
+				}
+				displayRoot := directory + "/" + overlayDir
+				_, nsProviders := ResolveNamespaceRootsFromProvider(overlayProvider, displayRoot, false)
+				for ns, nsProvider := range nsProviders {
+					overlayNsProvidersList = append(overlayNsProvidersList, OverlayNamespaceProvider{
+						Namespace:   ns,
+						DisplayPath: displayRoot + "/assets/" + ns,
+						Provider:    nsProvider,
+					})
+				}
+			}
+		}
+
 		// For catharsis packs, determine assetsPath from base or overlays
 		if isCatharsisPack && assetsPath == "" {
 			if assetsPath = namespaceRoots["minecraft"]; assetsPath != "" {
@@ -477,6 +496,28 @@ func IsCatharsisPackMcmeta(mcmetaJson string) bool {
 
 	_, exists := parsed["catharsis:pack/v1"]
 	return exists
+}
+
+// ParseVanillaOverlays returns the overlay directories pack.mcmeta lists, lowest priority first.
+func ParseVanillaOverlays(mcmetaJson string) []string {
+	var parsed struct {
+		Overlays struct {
+			Entries []struct {
+				Directory string `json:"directory"`
+			} `json:"entries"`
+		} `json:"overlays"`
+	}
+	if err := global.JSON.Unmarshal([]byte(mcmetaJson), &parsed); err != nil {
+		return nil
+	}
+
+	directories := make([]string, 0, len(parsed.Overlays.Entries))
+	for _, entry := range parsed.Overlays.Entries {
+		if strings.TrimSpace(entry.Directory) != "" {
+			directories = append(directories, entry.Directory)
+		}
+	}
+	return directories
 }
 
 func ResolveNamespaceRootsFromProvider(provider assets.ResourceProvider, displayRoot string, requireMinecraft bool) (map[string]string, map[string]assets.ResourceProvider) {

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -69,6 +70,8 @@ type skyblockItemDefinitionCacheEntry struct {
 	Loaded         bool
 	Selector       data.ItemModelSelector
 	ModelReference string
+	PackId         string
+	HypixelLayout  bool // found under Hypixel's namespace or by item model, not in the skyblock namespaces
 }
 
 func (_minecraftBlockRenderer *MinecraftBlockRenderer) ShouldAlignGuiItemToBottom(itemName string) bool {
@@ -166,6 +169,10 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) RenderGuiItemInternal(ite
 		postScale = _minecraftBlockRenderer.GetPostRenderScale(*resolvedModelName)
 	}
 
+	if headRender := _minecraftBlockRenderer.TryRenderSpecialHeadItem(specialModel, model, *options); headRender != nil {
+		return finalizeGuiResult(headRender)
+	}
+
 	shouldPreferHead, preparedOptions := _minecraftBlockRenderer.ShouldPreferPlayerHeadRenderer(normalizedItemKey, model, candidates, *options)
 	options = preparedOptions
 
@@ -254,6 +261,25 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) ResolveItemModel(itemName
 
 	firmamentModel := _minecraftBlockRenderer.GetFirmamentModel(options.ItemData)
 	skyblockItemModels := _minecraftBlockRenderer.GetSkyblockItemModels(itemName, options.ItemData, displayContext)
+
+	if specialModel == nil {
+		if definition := _minecraftBlockRenderer.skyblockItemDefinitionFor(options.ItemData); definition.Selector != nil {
+			special := data.ResolveItemModelSelectorSpecialInfo(definition.Selector, data.ItemModelContext{
+				ItemData:       options.ItemData,
+				DisplayContext: displayContext,
+				ItemName:       itemName,
+				ItemModel:      itemModelForSelectorContext(options.ItemData),
+			})
+			if special != nil && special.Texture == "" {
+				mobHead := *special
+				mobHead.Texture = mobHeadTextures[special.Kind]
+				special = &mobHead
+			}
+			if specialHeadTexture(special) != "" {
+				specialModel = special
+			}
+		}
+	}
 
 	var primaryModel *string
 	if itemInfo != nil {
@@ -564,6 +590,39 @@ func specialChestEntityTexture(texture string) string {
 	}
 }
 
+// mobHeadTextures holds the skins of the mob heads a pack can give an item, relative to textures/entity.
+var mobHeadTextures = map[string]string{
+	"creeper":         "minecraft:creeper/creeper",
+	"skeleton":        "minecraft:skeleton/skeleton",
+	"wither_skeleton": "minecraft:skeleton/wither_skeleton",
+	"zombie":          "minecraft:zombie/zombie",
+}
+
+// specialHeadTexture returns the skin a pack's player head model names (entity textures, like in vanilla), or "" when
+// the head takes its skin from the item.
+func specialHeadTexture(special *data.ItemSpecialModelInfo) string {
+	if special == nil || !strings.EqualFold(special.Type, "minecraft:head") {
+		return ""
+	}
+	namespace, name, found := strings.Cut(strings.TrimSpace(special.Texture), ":")
+	if !found || namespace == "" || name == "" {
+		return ""
+	}
+	return namespace + ":entity/" + name
+}
+
+func (_minecraftBlockRenderer *MinecraftBlockRenderer) TryRenderSpecialHeadItem(special *data.ItemSpecialModelInfo, baseModel *data.BlockModelInstance, options BlockRenderOptions) *image.RGBA {
+	textureID := specialHeadTexture(special)
+	if textureID == "" {
+		return nil
+	}
+	skin := _minecraftBlockRenderer._textureRepository.GetTexture(textureID)
+	if skin == nil || _minecraftBlockRenderer._textureRepository.IsMissingTexture(skin) {
+		return nil
+	}
+	return renderHeadSkin(*skin, baseModel, options)
+}
+
 func specialModelResourceMarker(special *data.ItemSpecialModelInfo) string {
 	if special == nil {
 		return ""
@@ -632,6 +691,13 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) GetSkyblockItemModels(ite
 	if tag, ok := itemData.CustomData.Get("id"); ok {
 		if rawSkyblockId, ok := nbtStringFromTag(tag); ok && strings.TrimSpace(rawSkyblockId) != "" {
 			encodedId := _minecraftBlockRenderer.EncodeFirmamentId(rawSkyblockId)
+			// The item registry doesn't know Hypixel's layout, so it would answer with a lower pack than the one that
+			// has this item there.
+			if definition := _minecraftBlockRenderer.skyblockItemDefinitionFor(itemData); definition.HypixelLayout {
+				if models := _minecraftBlockRenderer.ResolveSkyblockItemModelsFromPackProviders(encodedId, itemName, itemData, displayContext); len(models) > 0 {
+					return models
+				}
+			}
 			info := _minecraftBlockRenderer._itemRegistry.GetItemInfo(encodedId)
 			if info != nil {
 				var models []string
@@ -728,8 +794,7 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) ResolveSkyblockItemModels
 		return nil
 	}
 
-	cacheKey := strings.ToLower(encodedId)
-	entry := _minecraftBlockRenderer.getSkyblockItemDefinition(cacheKey)
+	entry := _minecraftBlockRenderer.getSkyblockItemDefinition(strings.ToLower(encodedId), itemModelForSelectorContext(itemData))
 	if !entry.Loaded {
 		return nil
 	}
@@ -757,33 +822,36 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) ResolveSkyblockItemModels
 	return nil
 }
 
-func (_minecraftBlockRenderer *MinecraftBlockRenderer) getSkyblockItemDefinition(encodedId string) skyblockItemDefinitionCacheEntry {
+// getSkyblockItemDefinition finds the item definition of a SkyBlock item in the highest pack that has one, by its ID or
+// by the item model Hypixel gives it (DIVAN_DRILL is hypixel_skyblock:item/uncategorized/divans_drill).
+func (_minecraftBlockRenderer *MinecraftBlockRenderer) getSkyblockItemDefinition(encodedId string, itemModel string) skyblockItemDefinitionCacheEntry {
+	cacheKey := encodedId + "|" + itemModel
 	_minecraftBlockRenderer._skyblockItemDefinitionsMu.RLock()
 	if _minecraftBlockRenderer._skyblockItemDefinitions != nil {
-		if entry, found := _minecraftBlockRenderer._skyblockItemDefinitions[encodedId]; found {
+		if entry, found := _minecraftBlockRenderer._skyblockItemDefinitions[cacheKey]; found {
 			_minecraftBlockRenderer._skyblockItemDefinitionsMu.RUnlock()
 			return entry
 		}
 	}
 	_minecraftBlockRenderer._skyblockItemDefinitionsMu.RUnlock()
 
-	entry := _minecraftBlockRenderer.loadSkyblockItemDefinition(encodedId)
+	entry := _minecraftBlockRenderer.loadSkyblockItemDefinition(encodedId, itemModel)
 
 	_minecraftBlockRenderer._skyblockItemDefinitionsMu.Lock()
 	if _minecraftBlockRenderer._skyblockItemDefinitions == nil {
 		_minecraftBlockRenderer._skyblockItemDefinitions = make(map[string]skyblockItemDefinitionCacheEntry)
 	}
-	if cached, found := _minecraftBlockRenderer._skyblockItemDefinitions[encodedId]; found {
+	if cached, found := _minecraftBlockRenderer._skyblockItemDefinitions[cacheKey]; found {
 		_minecraftBlockRenderer._skyblockItemDefinitionsMu.Unlock()
 		return cached
 	}
-	_minecraftBlockRenderer._skyblockItemDefinitions[encodedId] = entry
+	_minecraftBlockRenderer._skyblockItemDefinitions[cacheKey] = entry
 	_minecraftBlockRenderer._skyblockItemDefinitionsMu.Unlock()
 
 	return entry
 }
 
-func (_minecraftBlockRenderer *MinecraftBlockRenderer) loadSkyblockItemDefinition(encodedId string) skyblockItemDefinitionCacheEntry {
+func (_minecraftBlockRenderer *MinecraftBlockRenderer) loadSkyblockItemDefinition(encodedId string, itemModel string) skyblockItemDefinitionCacheEntry {
 	direct := "assets/skyblock/items/" + strings.ToLower(encodedId) + ".json"
 	firmamentDirect := "assets/firmskyblock/items/" + strings.ToLower(encodedId) + ".json"
 	hypixelItemsRoot := "assets/hypixel_skyblock/items"
@@ -791,6 +859,7 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) loadSkyblockItemDefinitio
 	suffix := "/" + direct
 	firmamentSuffix := "/" + firmamentDirect
 	hypixelSuffix := "/" + hypixelItemsRoot + "/"
+	modelDirect := itemModelDefinitionPath(itemModel)
 
 	for packIndex := len(_minecraftBlockRenderer._packContext.Packs) - 1; packIndex >= 0; packIndex-- {
 		pack := _minecraftBlockRenderer._packContext.Packs[packIndex]
@@ -830,6 +899,18 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) loadSkyblockItemDefinitio
 			}
 		}
 
+		if len(candidates) == 0 && modelDirect != "" {
+			if pack.Provider.FileExists(modelDirect) {
+				candidates = append(candidates, modelDirect)
+			} else if files, err := pack.Provider.EnumerateFiles("", path.Base(modelDirect), true); err == nil {
+				for _, file := range files {
+					if strings.HasSuffix(strings.ToLower(strings.ReplaceAll(file, "\\", "/")), "/"+modelDirect) {
+						candidates = append(candidates, file)
+					}
+				}
+			}
+		}
+
 		for _, candidate := range candidates {
 			jsonContent, err := pack.Provider.ReadAllText(candidate)
 			if err != nil {
@@ -847,15 +928,40 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) loadSkyblockItemDefinitio
 				continue
 			}
 
+			location := "/" + strings.ToLower(strings.ReplaceAll(candidate, "\\", "/"))
 			return skyblockItemDefinitionCacheEntry{
 				Loaded:         true,
 				Selector:       selector,
 				ModelReference: modelReference,
+				PackId:         pack.Id,
+				HypixelLayout:  !strings.Contains(location, "/assets/skyblock/") && !strings.Contains(location, "/assets/firmskyblock/"),
 			}
 		}
 	}
 
 	return skyblockItemDefinitionCacheEntry{}
+}
+
+// itemModelDefinitionPath returns where a pack keeps the definition of a custom item model, or "" for vanilla models.
+func itemModelDefinitionPath(itemModel string) string {
+	namespace, name, found := strings.Cut(strings.ToLower(strings.TrimSpace(itemModel)), ":")
+	if !found || namespace == "" || namespace == "minecraft" || name == "" {
+		return ""
+	}
+	return "assets/" + namespace + "/items/" + name + ".json"
+}
+
+// skyblockItemDefinitionFor returns the pack definition of the SkyBlock item in itemData.
+func (_minecraftBlockRenderer *MinecraftBlockRenderer) skyblockItemDefinitionFor(itemData *data.ItemRenderData) skyblockItemDefinitionCacheEntry {
+	if itemData == nil || itemData.CustomData == nil {
+		return skyblockItemDefinitionCacheEntry{}
+	}
+	skyblockId, ok := _minecraftBlockRenderer.TryGetString(itemData.CustomData, "id")
+	if !ok || strings.TrimSpace(skyblockId) == "" {
+		return skyblockItemDefinitionCacheEntry{}
+	}
+	encodedId := strings.ToLower(_minecraftBlockRenderer.EncodeFirmamentId(skyblockId))
+	return _minecraftBlockRenderer.getSkyblockItemDefinition(encodedId, itemModelForSelectorContext(itemData))
 }
 
 func (_minecraftBlockRenderer *MinecraftBlockRenderer) EnumerateCandidateNames(name string) []string {
@@ -1248,7 +1354,10 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) RenderPlayerHead(itemName
 	if skinSource == nil {
 		return nil
 	}
+	return renderHeadSkin(*skinSource, model, options)
+}
 
+func renderHeadSkin(skin image.RGBA, model *data.BlockModelInstance, options BlockRenderOptions) *image.RGBA {
 	var rotation *[]float64
 	if options.OverrideGuiTransform != nil {
 		rotation = options.OverrideGuiTransform.Rotation
@@ -1280,7 +1389,7 @@ func (_minecraftBlockRenderer *MinecraftBlockRenderer) RenderPlayerHead(itemName
 	headOptions := src.NewRenderOptions(options.Size, float64(yaw), float64(pitch), float64(roll))
 	headOptions.PerspectiveAmount = float64(options.PerspectiveAmount)
 
-	rendered := headOptions.RenderHead(headOptions, *skinSource)
+	rendered := headOptions.RenderHead(headOptions, skin)
 
 	return &rendered
 }

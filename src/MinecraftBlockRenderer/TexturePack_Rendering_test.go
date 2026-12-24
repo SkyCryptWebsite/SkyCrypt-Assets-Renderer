@@ -1,6 +1,7 @@
 package minecraftblockrenderer
 
 import (
+	"archive/zip"
 	"image"
 	"image/color"
 	"os"
@@ -212,7 +213,7 @@ func TestHypixelSkyBlockNestedItemDefinitionRendersPackModel(t *testing.T) {
 	}
 	renderer := CreateFromMinecraftAssets(assetsRoot, registry, nil)
 	packRenderer, _ := renderer.ResolveRendererForOptions(BlockRenderOptions{PackIds: []string{"HYPIXEL_PACK"}})
-	if entry := packRenderer.getSkyblockItemDefinition("aspect_of_the_end"); !entry.Loaded {
+	if entry := packRenderer.getSkyblockItemDefinition("aspect_of_the_end", ""); !entry.Loaded {
 		t.Fatal("nested Hypixel SkyBlock item definition was not loaded")
 	}
 	if model := packRenderer.ResolveSkyblockItemModelFromPackProviders("aspect_of_the_end", "firmskyblock:item/aspect_of_the_end", &data.ItemRenderData{CustomData: nbt.NewNbtCompound(map[string]nbt.NbtTag{
@@ -405,6 +406,112 @@ func createOverridePack(t *testing.T, id string, c color.RGBA) string {
 	writeJSON(t, root, "assets/minecraft/models/item/diamond_sword.json", `{"parent":"builtin/generated","textures":{"layer0":"minecraft:item/diamond_sword"}}`)
 	writePNG(t, filepath.Join(root, "assets", "minecraft", "textures", "item", "diamond_sword.png"), 16, 16, c)
 	if err := os.WriteFile(filepath.Join(root, "pack.png"), []byte{}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestZippedOverlayPackRendersByItemModel(t *testing.T) {
+	assetsRoot := createMinimalAssets(t)
+	writePNG(t, filepath.Join(assetsRoot, "textures", "entity", "skeleton", "wither_skeleton.png"), 64, 64, color.RGBA{R: 30, G: 30, B: 30, A: 255})
+
+	source := createEmptyPack(t, "LEGACY")
+	writeJSON(t, source, "pack.mcmeta", `{"pack":{"pack_format":88,"description":"test"},"overlays":{"entries":[{"formats":[0,99],"directory":"legacy"}]}}`)
+	items := "legacy/assets/hypixel_skyblock/items/item/uncategorized/"
+	writeJSON(t, source, items+"divans_drill.json", `{"model":{"type":"minecraft:model","model":"minecraft:item/diamond_sword"}}`)
+	writeJSON(t, source, items+"catalyst.json", `{"model":{"type":"minecraft:special","base":"minecraft:item/player_head","model":{"type":"minecraft:head","kind":"wither_skeleton"}}}`)
+	packRoot := zipPack(t, source)
+
+	registry := texturepacks.NewTexturePackRegistry()
+	if _, err := registry.RegisterPack(packRoot); err != nil {
+		t.Fatal(err)
+	}
+	renderer := CreateFromMinecraftAssets(assetsRoot, registry, nil)
+
+	for _, tt := range []struct{ id, model, want string }{
+		{id: "DIVAN_DRILL", model: "hypixel_skyblock:item/uncategorized/divans_drill", want: "diamond_sword"},
+		{id: "WITHER_CATALYST", model: "hypixel_skyblock:item/uncategorized/catalyst", want: "wither_skeleton"},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			rendered, err := renderer.RenderItemNBT(map[string]any{
+				"id":        "minecraft:stone",
+				"ItemModel": tt.model,
+				"tag":       map[string]any{"ExtraAttributes": map[string]any{"id": tt.id}},
+			}, &BlockRenderOptions{Size: 32, PackIds: []string{"LEGACY"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rendered == nil || !hasOpaquePixels(rendered.Image) {
+				t.Fatal("item did not produce visible pixels")
+			}
+			if rendered.ResourceId.SourcePackId != "LEGACY" {
+				t.Fatalf("source pack = %q, want LEGACY", rendered.ResourceId.SourcePackId)
+			}
+			if got := strings.Join(rendered.ResourceId.Textures, " "); !strings.Contains(got, tt.want) {
+				t.Fatalf("textures = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHypixelLayoutInHigherPackBeatsSkyblockNamespaceInLowerPack(t *testing.T) {
+	assetsRoot := createMinimalAssets(t)
+	lower := createEmptyPack(t, "LOWER")
+	writeJSON(t, lower, "assets/skyblock/items/aspect_of_the_end.json", `{"model":{"type":"minecraft:model","model":"firmskyblock:item/aspect_of_the_end"}}`)
+	writeJSON(t, lower, "assets/firmskyblock/models/item/aspect_of_the_end.json", `{"parent":"builtin/generated","textures":{"layer0":"firmskyblock:item/aspect_of_the_end"}}`)
+	writePNG(t, filepath.Join(lower, "assets", "firmskyblock", "textures", "item", "aspect_of_the_end.png"), 16, 16, color.RGBA{R: 200, A: 255})
+	higher := createEmptyPack(t, "HIGHER")
+	writeJSON(t, higher, "assets/hypixel_skyblock/items/item/uncategorized/aspect_of_the_end.json", `{"model":{"type":"minecraft:model","model":"minecraft:item/diamond_sword"}}`)
+
+	registry := texturepacks.NewTexturePackRegistry()
+	for _, root := range []string{lower, higher} {
+		if _, err := registry.RegisterPack(root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	renderer := CreateFromMinecraftAssets(assetsRoot, registry, nil)
+	item := map[string]any{
+		"id":        "minecraft:stone",
+		"ItemModel": "hypixel_skyblock:item/uncategorized/aspect_of_the_end",
+		"tag":       map[string]any{"ExtraAttributes": map[string]any{"id": "ASPECT_OF_THE_END"}},
+	}
+
+	// The last pack has the highest priority.
+	for _, packIDs := range [][]string{{"LOWER", "HIGHER"}, {"HIGHER", "LOWER"}} {
+		rendered, err := renderer.RenderItemNBT(item, &BlockRenderOptions{Size: 32, PackIds: packIDs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := packIDs[1]; rendered.ResourceId.SourcePackId != want {
+			t.Fatalf("source pack for %v = %q, want %q", packIDs, rendered.ResourceId.SourcePackId, want)
+		}
+	}
+}
+
+// zipPack moves everything but meta.json into a zip, like the packs downloaded from Modrinth.
+func zipPack(t *testing.T, source string) string {
+	t.Helper()
+	root := t.TempDir()
+	meta, err := os.ReadFile(filepath.Join(source, "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "meta.json"), meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(source, "meta.json")); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filepath.Join(root, "pack.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	archive := zip.NewWriter(file)
+	if err := archive.AddFS(os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return root
