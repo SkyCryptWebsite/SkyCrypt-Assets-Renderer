@@ -2,6 +2,7 @@ package renderer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -73,10 +74,13 @@ type Renderer struct {
 	inflightMu    sync.Mutex
 }
 
+var errRenderPanicked = errors.New("render panicked")
+
 type renderInflight struct {
 	wg   sync.WaitGroup
 	item *RenderedItem
-	err  error
+	// err starts as errRenderPanicked, so callers waiting on a render that panics get an error, not a nil item.
+	err error
 }
 
 type renderDebugInfo struct {
@@ -651,12 +655,12 @@ func (r *Renderer) cachedRenderedItemWithSkip(
 
 	if !overwrite {
 		if cached := r.lookupRenderedItem(key); cached != nil {
-			inflight.item = cached
+			inflight.item, inflight.err = cached, nil
 			return cloneRenderedItem(cached), false, nil
 		}
 		if _, statErr := os.Stat(target.Path); statErr == nil {
 			r.rememberRenderedItem(key, target)
-			inflight.item = target
+			inflight.item, inflight.err = target, nil
 			return cloneRenderedItem(target), false, nil
 		} else if !os.IsNotExist(statErr) {
 			inflight.err = statErr
@@ -675,7 +679,7 @@ func (r *Renderer) cachedRenderedItemWithSkip(
 	}
 
 	r.rememberRenderedItem(key, target)
-	inflight.item = target
+	inflight.item, inflight.err = target, nil
 	return cloneRenderedItem(target), false, nil
 }
 
@@ -734,7 +738,7 @@ func (r *Renderer) beginRender(key string) (*renderInflight, bool) {
 	if existing, found := r.inflight[key]; found {
 		return existing, false
 	}
-	inflight := &renderInflight{}
+	inflight := &renderInflight{err: errRenderPanicked}
 	inflight.wg.Add(1)
 	r.inflight[key] = inflight
 	return inflight, true

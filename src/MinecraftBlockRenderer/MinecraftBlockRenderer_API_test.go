@@ -258,7 +258,7 @@ func createMinimalAssets(t *testing.T) string {
 	writeJSON(t, root, "models/item/eye_of_ender.json", `{"parent":"builtin/generated","textures":{"layer0":"minecraft:item/eye_of_ender"}}`)
 	writeJSON(t, root, "models/item/chest.json", `{"parent":"minecraft:item/template_chest","textures":{"particle":"minecraft:block/oak_planks"}}`)
 	writeJSON(t, root, "models/item/ender_chest.json", `{"parent":"minecraft:item/template_chest","textures":{"particle":"minecraft:block/obsidian"}}`)
-	writeJSON(t, root, "models/item/template_chest.json", `{"display":{"gui":{"rotation":[30,225,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]}}}`)
+	writeJSON(t, root, "models/item/template_chest.json", `{"display":{"gui":{"rotation":[30,45,0],"translation":[0,0,0],"scale":[0.625,0.625,0.625]}}}`)
 	writePNG(t, filepath.Join(root, "textures", "block", "stone.png"), 16, 16, color.RGBA{R: 180, G: 30, B: 30, A: 255})
 	writePNG(t, filepath.Join(root, "textures", "block", "oak_planks.png"), 16, 16, color.RGBA{R: 190, G: 130, B: 70, A: 255})
 	writePNG(t, filepath.Join(root, "textures", "block", "obsidian.png"), 16, 16, color.RGBA{R: 35, G: 24, B: 55, A: 255})

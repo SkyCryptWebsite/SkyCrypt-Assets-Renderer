@@ -219,6 +219,8 @@ func (_textureRepository *TextureRepository) LoadTextureInternal(normalizedTextu
 				loadedImage, err := resource.OpenImage()
 				if err != nil {
 					fmt.Printf("Failed to open image stream for %s: %v\n", normalizedTextureId, err)
+					// Try the next source: a lower pack or vanilla may have a readable copy.
+					continue
 				}
 
 				// write loadedImage as test.png for debugging

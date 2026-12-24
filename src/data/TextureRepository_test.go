@@ -216,3 +216,28 @@ func assertTextureRepoWebPFile(t *testing.T, path string) {
 		t.Fatalf("file is not a webp: %s", path)
 	}
 }
+
+func TestUnreadableTextureFallsBackToTheNextSource(t *testing.T) {
+	root := t.TempDir()
+	vanilla, pack := filepath.Join(root, "vanilla"), filepath.Join(root, "pack")
+	writeTextureRepoPNG(t, filepath.Join(vanilla, "item", "stick.png"), 2, 2, color.RGBA{R: 100, A: 255})
+	writeTextureRepoText(t, filepath.Join(pack, "item", "stick.png"), "not a png")
+	writeTextureRepoText(t, filepath.Join(pack, "item", "broken.png"), "not a png")
+
+	registry := assets.NewAssetNamespaceRegistry()
+	for _, textureRoot := range []string{vanilla, pack} {
+		provider, err := assets.NewDirectoryResourceProvider(textureRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registry.AddNamespaceWithProvider("minecraft", textureRoot, filepath.Base(textureRoot), true, provider)
+	}
+	repository := NewTextureRepository(vanilla, nil, nil, *registry)
+
+	if texture := repository.GetTexture("minecraft:item/stick"); texture == nil || texture.Bounds().Dx() != 2 {
+		t.Fatalf("texture = %#v, want the readable copy", texture)
+	}
+	if texture := repository.GetTexture("minecraft:item/broken"); !repository.IsMissingTexture(texture) {
+		t.Fatal("a texture with no readable copy should be the missing texture")
+	}
+}
